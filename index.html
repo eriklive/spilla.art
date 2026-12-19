@@ -57,20 +57,20 @@
   .tl-bar{
     position:absolute;left:0;top:-1px;height:2px;width:0;
     border-radius:99px;background:var(--line);
-    transition:left .45s cubic-bezier(.4,0,.2,1),width .45s cubic-bezier(.4,0,.2,1);
+    transition:left .7s cubic-bezier(.45,.05,.2,1),width .7s cubic-bezier(.45,.05,.2,1);
   }
   .tl-fill{
     position:absolute;left:0;top:0;height:100%;width:0;border-radius:99px;
     background:#b3ba93;
-    transition:width .45s cubic-bezier(.4,0,.2,1);
+    transition:width .7s cubic-bezier(.45,.05,.2,1);
   }
   .tl-dot{
     position:absolute;top:0;left:0;width:8px;height:8px;border-radius:50%;
     transform:translate(-50%,-50%);
     border:1.5px solid #c0b98f;background:var(--bg);
     box-shadow:0 0 0 3.5px var(--bg);
-    transition:left .45s cubic-bezier(.4,0,.2,1),width .3s ease,height .3s ease,
-      border-color .3s ease;
+    transition:left .7s cubic-bezier(.45,.05,.2,1),width .55s ease,height .55s ease,
+      border-color .55s ease;
   }
   .tl-dot.done{border-color:#8a9a63}
   .tl-dot.active{
@@ -88,10 +88,15 @@
     font-family:"Playfair Display",Georgia,serif;
     font-size:.95rem;font-weight:600;line-height:1.2;color:var(--deep);
     white-space:nowrap;opacity:0;pointer-events:none;
-    transition:opacity .2s ease,color .16s ease;
+    transition:opacity .42s cubic-bezier(.4,0,.2,1),color .16s ease;
   }
-  /* o que entra espera o que sai sumir, para os dois nunca se sobreporem */
-  .tl-title.active{opacity:1;transition-delay:.15s,0s}
+  /* o que entra surge devagar, já com o círculo quase assentado no lugar
+     dele, e o que sai some no mesmo ritmo — sem pressa e sem sobreposição */
+  .tl-title.active{
+    opacity:1;
+    transition-duration:.58s,.16s;
+    transition-delay:.3s,0s;
+  }
   .timeline:hover .tl-title.active{color:var(--accent)}
   .steps-scrim{position:fixed;inset:0;z-index:39;background:transparent}
   .steps-scrim[hidden],.steps-menu[hidden]{display:none}
@@ -1091,8 +1096,8 @@
           title.style.left = newLeft+"px";
           title.style.transitionDelay = "0s,0s";
           title.classList.add("active");
-          setTimeout(function(){ title.style.transitionDelay = ""; }, 260);
-        }, 210);
+          setTimeout(function(){ title.style.transitionDelay = ""; }, 620);
+        }, 440);
       } else {
         title.style.left = newLeft+"px";
         title.classList.add("active");
