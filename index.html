@@ -10,7 +10,8 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=Nunito+Sans:opsz,wght@6..12,400;6..12,600;6..12,700;6..12,800&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet" />
 <style>
-  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  /* manipulation: sem zoom de duplo toque/clique (pinça e rolagem seguem) */
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
   :root{
     --bg:#f6f0df; --ink:#37431f; --deep:#3c4c20; --soft:#6a7256;
     --accent:#556b2f; --line:#ddd6bc; --tint:rgba(85,107,47,.09);
@@ -632,6 +633,10 @@
 <script>
 (function(){
   "use strict";
+
+  /* sem zoom de duplo clique/toque (o CSS touch-action:manipulation cuida
+     do gesto; isto cobre navegadores que ainda disparam o dblclick) */
+  document.addEventListener("dblclick", function(e){ e.preventDefault(); }, {passive:false});
 
   /* ---------------- dados (protótipo: trocar pelos reais) ---------------- */
   var PIECES = {
