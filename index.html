@@ -687,25 +687,38 @@
     {id:"coracao-lua", name:"Coração e lua"}
   ];
   var FINISH_NAMES = {nenhum:"Só miçangas", ouro:"Banhado a ouro", prata:"Banhado a prata"};
-  /* inspirações tiradas das produções do perfil — ponto de partida editável */
+  /* cinco padrões de entrada — cores, jeito de misturar e pingente.
+     A cada abertura da página um deles é sorteado como ponto de partida;
+     tudo continua editável nos passos seguintes. */
   var THEMES = [
-    {id:"olho",    name:"Olho grego",  desc:"conjunto de colar e pulseira sob encomenda",
-     piece:"gargantilha", colors:["branco","azulroyal","azul"], pattern:"alternadas", pendant:"olho", finish:"nenhum", enfeite:"nenhum"},
-    {id:"pimenta", name:"Pimenta",     desc:"tornozeleira de miçangas brancas com pimenta de vidro",
-     piece:"tornozeleira", colors:["branco"], pattern:"alternadas", pendant:"pimenta", finish:"nenhum", enfeite:"nenhum"},
-    {id:"reggae",  name:"Reggae",      desc:"pulseira nas cores da bandeira reggae",
-     piece:"pulseira", colors:["verde","amarelo","vermelho"], pattern:"blocos", pendant:"nenhum", finish:"nenhum", enfeite:"nenhum"},
-    {id:"bi",      name:"Orgulho bi",  desc:"pulseira nas cores da bandeira bissexual",
-     piece:"pulseira", colors:["magenta","uva","azulroyal"], pattern:"blocos", pendant:"nenhum", finish:"nenhum", enfeite:"nenhum"},
-    {id:"mar",     name:"Mar",         desc:"pulseira verde, branca e tons de mar",
-     piece:"pulseira", colors:["verde","branco","turquesa"], pattern:"alternadas", pendant:"nenhum", finish:"nenhum", enfeite:"nenhum"}
+    {id:"olho",    name:"Olho grego", desc:"branco e azuis alternados, com olho grego",
+     piece:"pulseira", colors:["branco","azulroyal","azul"], pattern:"alternadas", pendant:"olho", finish:"nenhum", enfeite:"nenhum"},
+    {id:"pimenta", name:"Pimenta",    desc:"branco, vermelho e preto alternados, com pimenta de vidro",
+     piece:"pulseira", colors:["branco","vermelho","preto"], pattern:"alternadas", pendant:"pimenta", finish:"nenhum", enfeite:"nenhum"},
+    {id:"folha",   name:"Folha",      desc:"verdes em degradê, com folha",
+     piece:"pulseira", colors:["menta","verde","turquesa"], pattern:"degrade", pendant:"folha", finish:"nenhum", enfeite:"nenhum"},
+    {id:"lua",     name:"Lua",        desc:"roxo e prata em degradê, com lua",
+     piece:"pulseira", colors:["uva","lilas","prata"], pattern:"degrade", pendant:"lua", finish:"nenhum", enfeite:"nenhum"},
+    {id:"coracao", name:"Coração",    desc:"vermelho, dourado e branco em blocos, com coração",
+     piece:"pulseira", colors:["vermelho","dourado","branco"], pattern:"blocos", pendant:"coracao", finish:"nenhum", enfeite:"nenhum"}
   ];
   var PATTERN_NAMES = {alternadas:"Alternadas", blocos:"Em blocos", degrade:"Degradê"};
   var ENFEITE_NAMES = {nenhum:"Nenhum", perolas:"Pérolas", cristais:"Cristais", dourado:"Metal"};
-  var DEFAULTS = {piece:"pulseira",sizeIdx:1,colors:["branco","azulroyal","azul"],
-                  pattern:"alternadas",name:"",pendant:"nenhum",enfeite:"nenhum",finish:"nenhum"};
 
-  var state = JSON.parse(JSON.stringify(DEFAULTS));
+  /* sorteia um dos cinco padrões; excludeIdx evita repetir o anterior
+     ao recomeçar, para a peça nova já abrir diferente da que acabou */
+  var startThemeIdx = -1;
+  function drawStartState(excludeIdx){
+    var idx;
+    do { idx = Math.floor(Math.random()*THEMES.length); }
+    while(THEMES.length>1 && idx===excludeIdx);
+    startThemeIdx = idx;
+    var t = THEMES[idx];
+    return {piece:t.piece, sizeIdx:1, colors:t.colors.slice(), pattern:t.pattern,
+            name:"", pendant:t.pendant, enfeite:t.enfeite, finish:t.finish};
+  }
+
+  var state = drawStartState(-1);
 
   function $(s){return document.querySelector(s);}
   function colorById(id){for(var i=0;i<COLORS.length;i++)if(COLORS[i].id===id)return COLORS[i];return COLORS[0];}
@@ -918,12 +931,13 @@
   });
 
   $("#reset").addEventListener("click",function(){
-    state = JSON.parse(JSON.stringify(DEFAULTS));
+    /* recomeçar é como entrar de novo: sorteia outro dos cinco padrões */
+    state = drawStartState(startThemeIdx);
     activeSlot = 0;
     nameInput.value = "";
     syncAll();
     goToStep(0,-1,true);
-    toast("Começamos de novo: pulseira nas cores do olho grego.");
+    toast("Começamos de novo: padrão "+THEMES[startThemeIdx].name+".");
   });
 
   /* ================================================================
@@ -2380,13 +2394,19 @@
   }
   function refreshModels(){
     if(!slots || carAnim) return; /* durante o deslize, reconstrói ao assentar */
-    if(currentStep==="peca"){
-      buildCarousel();
-    } else {
-      slots[2].pieceId = state.piece;
-      slots[2].pendant = buildPieceInto(slots[2].group, state.piece);
-      collectMats(slots[2]);
-      layoutSlots();
+    try{
+      if(currentStep==="peca"){
+        buildCarousel();
+      } else {
+        slots[2].pieceId = state.piece;
+        slots[2].pendant = buildPieceInto(slots[2].group, state.piece);
+        collectMats(slots[2]);
+        layoutSlots();
+      }
+    }catch(e){
+      /* se o 3D falhar (contexto perdido, aparelho sem WebGL), só a
+         prévia some: navegação e escolhas continuam funcionando */
+      document.getElementById("gl-error").style.display="block";
     }
   }
 
