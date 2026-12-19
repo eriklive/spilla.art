@@ -708,10 +708,22 @@
   /* sorteia um dos cinco padrões; excludeIdx evita repetir o anterior
      ao recomeçar, para a peça nova já abrir diferente da que acabou */
   var startThemeIdx = -1;
+  /* ?padrao=folha (olho, pimenta, folha, lua, coracao) força o padrão
+     de abertura — para testar cada um e para linkar um específico */
+  var forcedThemeId = null;
+  try{
+    var qs = new URLSearchParams(window.location.search);
+    forcedThemeId = qs.get("padrao") || qs.get("preset");
+  }catch(e){}
   function drawStartState(excludeIdx){
-    var idx;
-    do { idx = Math.floor(Math.random()*THEMES.length); }
-    while(THEMES.length>1 && idx===excludeIdx);
+    var idx = -1;
+    if(excludeIdx<0 && forcedThemeId)
+      for(var fi=0;fi<THEMES.length;fi++)
+        if(THEMES[fi].id===forcedThemeId) idx = fi;
+    if(idx<0){
+      do { idx = Math.floor(Math.random()*THEMES.length); }
+      while(THEMES.length>1 && idx===excludeIdx);
+    }
     startThemeIdx = idx;
     var t = THEMES[idx];
     return {piece:t.piece, sizeIdx:1, colors:t.colors.slice(), pattern:t.pattern,
@@ -1990,6 +2002,7 @@
   var glReady=false, glStarting=false, glLost=false, glGaveUp=false;
   var glAttempt=0, glThreeReloads=0, glRetryTimer=null, glLostTimer=null;
   var glStableTimer=null, glTicking=false, glResizeBound=false, glCanvasUsed=false;
+  var glLostSince=0, glLastRevive=0, glWatchdogRevives=0;
   var GL_MAX_ATTEMPT=5, GL_BACKOFF=[350,800,1600,3000,5000];
 
   function showGlError(){
@@ -2007,7 +2020,15 @@
   /* libera o contexto velho de verdade: sem isso ele continua contando
      no limite de contextos do Safari mesmo fora da tela */
   function teardownGL(){
-    glReady=false;
+    glReady=false; glLost=false; glLostSince=0;
+    clearTimeout(glLostTimer);
+    /* desliga os listeners ANTES de forçar a perda: forceContextLoss
+       dispara webglcontextlost neste canvas, e sem isto a própria
+       recuperação se marcava como "perdida" — o tick e a troca de cor
+       paravam de renderizar e o renderer novo era derrubado em loop,
+       deixando só o fundo creme, sem peça e sem aviso */
+    canvas.removeEventListener("webglcontextlost", onContextLost);
+    canvas.removeEventListener("webglcontextrestored", onContextRestored);
     if(slots) slots.forEach(function(s){ clearGroup(s.group); });
     if(renderer){
       try{ renderer.dispose(); }catch(e){}
@@ -2018,6 +2039,7 @@
   function freshCanvas(){
     var neu=canvas.cloneNode(false);
     neu.removeAttribute("width"); neu.removeAttribute("height");
+    neu.removeAttribute("style"); /* não herda o visibility:hidden do erro */
     neu.tabIndex=canvas.tabIndex;
     canvas.parentNode.replaceChild(neu, canvas);
     canvas=neu; glCanvasUsed=false;
@@ -2025,23 +2047,24 @@
   function onContextLost(e){
     if(e.target!==canvas) return; /* canvas velho, já substituído */
     e.preventDefault(); /* sem isto o Safari nem tenta restaurar */
-    glLost=true; glReady=false;
+    glLost=true; glReady=false; glLostSince=Date.now();
     clearTimeout(glLostTimer);
     glLostTimer=setTimeout(function(){
       if(!glLost) return;
       /* não restaurou sozinho: recria renderer e canvas do zero */
-      glLost=false; glAttempt++;
-      teardownGL();
+      glAttempt++;
+      teardownGL(); /* limpa glLost e desliga os listeners */
       scheduleGl(150);
     }, 1400);
   }
   function onContextRestored(e){
     if(e.target!==canvas) return;
     clearTimeout(glLostTimer);
-    glLost=false;
+    glLost=false; glLostSince=0;
     try{
       resize();
       buildModels();
+      primeSlots();
       renderer.render(scene,camera);
       if(renderer.getContext().isContextLost()) throw new Error("contexto perdido");
       glReady=true;
@@ -2056,10 +2079,10 @@
     /* as primeiras tentativas mantêm a qualidade de sempre; se o
        aparelho estiver sofrendo, as seguintes aliviam pixel ratio e AA */
     glCanvasUsed=true;
-    var prCap = attempt<2 ? 1.6 : (attempt<4 ? 1.25 : 1);
+    var prCap = attempt<2 ? 1.35 : (attempt<4 ? 1.15 : 1);
     renderer = new THREE.WebGLRenderer({
       canvas:canvas, alpha:true,
-      antialias: attempt<4,
+      antialias: attempt<2,
       powerPreference:"default",
       failIfMajorPerformanceCaveat:false
     });
@@ -2079,8 +2102,9 @@
 
     scene.add(new THREE.HemisphereLight(0xfffaf0, 0xe6dec4, 0.95));
     var key = new THREE.DirectionalLight(0xffffff, 1.9); key.position.set(3.5,5,6); scene.add(key);
-    var rim = new THREE.PointLight(0xd9c98a, 22, 30); rim.position.set(-5,2.5,-3.5); scene.add(rim);
-    var fill = new THREE.PointLight(0xfff2d9, 12, 30); fill.position.set(5,-3,4); scene.add(fill);
+    /* direcionais em vez de pontuais: mesmo brilho, shader mais leve */
+    var rim = new THREE.DirectionalLight(0xd9c98a, 0.8); rim.position.set(-5,2.5,-3.5); scene.add(rim);
+    var fill = new THREE.DirectionalLight(0xfff2d9, 0.55); fill.position.set(5,-3,4); scene.add(fill);
 
     slots = [];
     for(var k=-2;k<=2;k++){
@@ -2102,7 +2126,7 @@
     if(!glTicking){ glTicking=true; requestAnimationFrame(tick); }
   }
   function attemptInitGL(){
-    if(glReady || glStarting) return;
+    if(glReady || glStarting || glLost) return;
     if(glAttempt>GL_MAX_ATTEMPT){
       glGaveUp=true; showGlError(); return;
     }
@@ -2128,10 +2152,13 @@
       initGL(glAttempt);
       buildModels();
       resize();
+      primeSlots();
       renderer.render(scene,camera);
       if(renderer.getContext().isContextLost())
         throw new Error("contexto perdido ao renderizar");
       glReady=true; glGaveUp=false;
+      glLost=false; glLostSince=0; glWatchdogRevives=0;
+      clearTimeout(glLostTimer);
       hideGlError();
       /* só zera o contador depois de um tempo estável: se o contexto
          cair de novo logo em seguida, as tentativas degradam e param */
@@ -2155,13 +2182,27 @@
   }
   /* voltar para a aba/página (bfcache no iOS) pode trazer o contexto
      morto ou uma desistência antiga: tenta de novo */
-  function reviveGL(){
+  function reviveGL(force){
     if(glReady && renderer && !renderer.getContext().isContextLost()) return;
-    if(glStarting || glLost) return;
-    if(renderer && renderer.getContext().isContextLost()) teardownGL();
+    if(glStarting) return;
+    var now = Date.now();
+    if(!force && now-glLastRevive<2500) return; /* sem martelar o contexto */
+    if(glLost && now-glLostSince<3000) return; /* restauração em curso */
+    glLastRevive = now;
+    if(glLost || (renderer && renderer.getContext().isContextLost())) teardownGL();
     glAttempt=0; glGaveUp=false;
     scheduleGl(60);
   }
+  /* se desistiu (ou o contexto ficou perdido tempo demais), tenta de
+     novo sozinho algumas vezes: a tela nunca fica morta em silêncio */
+  setInterval(function(){
+    if(document.hidden || glReady || glStarting) return;
+    var staleLost = glLost && Date.now()-glLostSince>3000;
+    if(!glGaveUp && !staleLost) return;
+    if(glWatchdogRevives>=4) return;
+    glWatchdogRevives++;
+    reviveGL(true);
+  }, 4000);
   window.addEventListener("pageshow", reviveGL);
   document.addEventListener("visibilitychange", function(){
     if(!document.hidden) reviveGL();
@@ -2208,18 +2249,20 @@
 
   function extrude(shape, depth, mat){
     var geo = new THREE.ExtrudeGeometry(shape,{
-      depth:depth, bevelEnabled:true, bevelThickness:0.035, bevelSize:0.035, bevelSegments:3, curveSegments:36
+      depth:depth, bevelEnabled:true, bevelThickness:0.035, bevelSize:0.035, bevelSegments:2, curveSegments:16
     });
     geo.center();
     return new THREE.Mesh(geo, mat);
   }
 
   function makePendant(id){
-    var metal = new THREE.MeshPhysicalMaterial({
+    /* standard, sem clearcoat: o shader físico em centenas de
+       miçangas derrubava o contexto no iOS, sobretudo no degradê */
+    var metal = new THREE.MeshStandardMaterial({
       color: state.finish==="prata" ? 0xd7dde3 : 0xe8b64c,
-      metalness:0.92, roughness:0.24, clearcoat:0.4});
-    var red = new THREE.MeshPhysicalMaterial({color:0xd92b3a, roughness:0.18, clearcoat:1, clearcoatRoughness:0.12});
-    var green = new THREE.MeshPhysicalMaterial({color:0x2e9e5b, roughness:0.28, clearcoat:0.9});
+      metalness:0.92, roughness:0.24});
+    var red = new THREE.MeshStandardMaterial({color:0xd92b3a, roughness:0.18});
+    var green = new THREE.MeshStandardMaterial({color:0x2e9e5b, roughness:0.28});
     var g = new THREE.Group(), s, i, a;
 
     function heartShape(){
@@ -2249,8 +2292,8 @@
       g.add(heartMesh);
     } else if(id==="lua"){
       g.add(extrude(moonShape(),0.14,metal));
-      var bead=new THREE.Mesh(new THREE.SphereGeometry(0.075,18,14),
-        new THREE.MeshPhysicalMaterial({color:0x2456c8,roughness:0.2,clearcoat:1}));
+      var bead=new THREE.Mesh(new THREE.SphereGeometry(0.075,14,10),
+        new THREE.MeshStandardMaterial({color:0x2456c8,roughness:0.2}));
       bead.position.set(0.3,0.3,0.05); g.add(bead);
     } else if(id==="pimenta"){
       s=new THREE.Shape();
@@ -2265,8 +2308,8 @@
     } else if(id==="olho"){
       [[0.44,0xf4fbff,0],[0.32,0x93c7ee,0.09],[0.21,0x2456c8,0.15],[0.105,0x123c40,0.2]]
       .forEach(function(ring){
-        var disc=new THREE.Mesh(new THREE.SphereGeometry(ring[0],28,20),
-          new THREE.MeshPhysicalMaterial({color:ring[1],roughness:0.16,clearcoat:1,clearcoatRoughness:0.1}));
+        var disc=new THREE.Mesh(new THREE.SphereGeometry(ring[0],22,16),
+          new THREE.MeshStandardMaterial({color:ring[1],roughness:0.16}));
         disc.scale.set(1,1,0.36);
         disc.position.z=ring[2];
         g.add(disc);
@@ -2278,17 +2321,17 @@
       s.bezierCurveTo(0.44,0.28,0.44,-0.22,0,-0.48);
       g.add(extrude(s,0.13,green));
       var vein=new THREE.Mesh(new THREE.CapsuleGeometry(0.022,0.78,4,10),
-        new THREE.MeshPhysicalMaterial({color:0xd9efe2,roughness:0.4}));
+        new THREE.MeshStandardMaterial({color:0xd9efe2,roughness:0.4}));
       vein.position.z=0.1;
       g.add(vein);
     } else if(id==="elefante"){
-      var body=new THREE.Mesh(new THREE.SphereGeometry(0.36,26,20),metal);
+      var body=new THREE.Mesh(new THREE.SphereGeometry(0.36,20,14),metal);
       body.scale.set(1.25,0.95,0.55); body.position.set(-0.08,0.02,0);
       g.add(body);
-      var head=new THREE.Mesh(new THREE.SphereGeometry(0.27,26,20),metal);
+      var head=new THREE.Mesh(new THREE.SphereGeometry(0.27,20,14),metal);
       head.scale.set(1,1,0.6); head.position.set(0.36,0.14,0);
       g.add(head);
-      var ear=new THREE.Mesh(new THREE.SphereGeometry(0.2,22,16),metal);
+      var ear=new THREE.Mesh(new THREE.SphereGeometry(0.2,16,12),metal);
       ear.scale.set(0.65,1,0.28); ear.position.set(0.24,0.14,0.15);
       g.add(ear);
       var trunkCurve=new THREE.CatmullRomCurve3([
@@ -2297,7 +2340,7 @@
         new THREE.Vector3(0.58,-0.36,0.02),
         new THREE.Vector3(0.44,-0.44,0.02)
       ]);
-      g.add(new THREE.Mesh(new THREE.TubeGeometry(trunkCurve,20,0.07,12),metal));
+      g.add(new THREE.Mesh(new THREE.TubeGeometry(trunkCurve,16,0.07,10),metal));
       [-0.32,0.14].forEach(function(lx){
         var leg=new THREE.Mesh(new THREE.CylinderGeometry(0.085,0.095,0.3,14),metal);
         leg.position.set(lx,-0.4,0);
@@ -2305,7 +2348,7 @@
       });
       g.scale.setScalar(0.92);
     }
-    var ringMesh=new THREE.Mesh(new THREE.TorusGeometry(0.11,0.032,14,28),metal);
+    var ringMesh=new THREE.Mesh(new THREE.TorusGeometry(0.11,0.032,12,24),metal);
     ringMesh.position.y=0.52;
     g.add(ringMesh);
     return g;
@@ -2340,7 +2383,7 @@
     var center = Math.floor(count/2);
     var letterStart = center - Math.floor((letterBeads.length-1)/2);
 
-    var sphereGeo = new THREE.SphereGeometry(1, 20, 16);
+    var sphereGeo = new THREE.SphereGeometry(1, 14, 10);
     var letterGeo = new THREE.BoxGeometry(1,1,1);
 
     /* miçangas da mesma cor dividem o material: são poucas cores, mas
@@ -2349,7 +2392,7 @@
     var beadMats = {};
     var pearlMat = new THREE.MeshPhysicalMaterial({color:0xfff6ec,roughness:0.18,clearcoat:1,iridescence:0.55});
     var crystalMat = new THREE.MeshPhysicalMaterial({color:0xdff4ff,roughness:0.05,metalness:0,transparent:true,opacity:0.72,clearcoat:1});
-    var goldMat = new THREE.MeshPhysicalMaterial({
+    var goldMat = new THREE.MeshStandardMaterial({
       color: state.finish==="prata" ? 0xd7dde3 : 0xe8b64c, metalness:0.92, roughness:0.24});
 
     /* ponto do fio em u (0..1), com a tangente para orientar as miçangas.
@@ -2400,8 +2443,8 @@
                                         : letterBeads.length-1-(i-letterStart);
           var ch = letterBeads[li];
           if(ch==="·") ch="♥";
-          var face = new THREE.MeshPhysicalMaterial({map:letterTexture(ch),roughness:0.5,clearcoat:0.25});
-          var side = new THREE.MeshPhysicalMaterial({color:0xfff8f0,roughness:0.35,clearcoat:0.7});
+          var face = new THREE.MeshStandardMaterial({map:letterTexture(ch),roughness:0.5});
+          var side = new THREE.MeshStandardMaterial({color:0xfff8f0,roughness:0.35});
           mesh = new THREE.Mesh(letterGeo,[side,side,side,side,face,face]);
           var ls = Math.max(0.17, Math.min(beadR*2.05, spacing*0.98));
           mesh.scale.set(ls,ls,ls*0.82);
@@ -2412,11 +2455,19 @@
           if(isEnfeite){
             mat = state.enfeite==="perolas" ? pearlMat : (state.enfeite==="cristais" ? crystalMat : goldMat);
           } else {
-            var beadKey = beadHexAt(i + rowIdx*Math.floor(count/2), count);
+            var beadCol = beadColorAt(i + rowIdx*Math.floor(count/2), count);
+            /* quantiza: no degradê cada miçanga tem uma cor própria, e
+               material por miçanga (padrões Folha e Lua) pressionava a
+               GPU do iOS até derrubar o contexto. Degraus de 1/18 são
+               invisíveis e cortam os materiais para uma dúzia. */
+            beadCol.r = Math.round(beadCol.r*18)/18;
+            beadCol.g = Math.round(beadCol.g*18)/18;
+            beadCol.b = Math.round(beadCol.b*18)/18;
+            var beadKey = beadCol.r+","+beadCol.g+","+beadCol.b;
             mat = beadMats[beadKey] || (beadMats[beadKey] =
-              new THREE.MeshPhysicalMaterial({
-                color:beadColorAt(i + rowIdx*Math.floor(count/2), count),
-                roughness:0.46, clearcoat:0.32, clearcoatRoughness:0.5
+              new THREE.MeshStandardMaterial({
+                color:beadCol,
+                roughness:0.34
               }));
           }
           mesh = new THREE.Mesh(sphereGeo, mat);
@@ -2433,7 +2484,7 @@
 
     /* o fio: fechado nos anéis, aberto na gargantilha, um por fileira na choker */
     var cordMat = state.finish!=="nenhum"
-      ? new THREE.MeshPhysicalMaterial({color:state.finish==="prata"?0xd7dde3:0xe8b64c,metalness:0.92,roughness:0.3})
+      ? new THREE.MeshStandardMaterial({color:state.finish==="prata"?0xd7dde3:0xe8b64c,metalness:0.92,roughness:0.3})
       : new THREE.MeshStandardMaterial({color:0xffffff,roughness:0.5,transparent:true,opacity:0.55});
     rows.forEach(function(rowOffset,rowIdx){
       var curvePts=[];
@@ -2443,7 +2494,7 @@
       }
       var closed = shape.kind!=="drape";
       g.add(new THREE.Mesh(
-        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curvePts,closed),140,0.026,8,closed),
+        new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curvePts,closed),100,0.026,7,closed),
         cordMat));
     });
 
@@ -2468,9 +2519,9 @@
         var link=new THREE.Mesh(new THREE.CylinderGeometry(0.015,0.015,d[1],8),goldMat);
         link.position.set(pp.x,pp.y-d[1]/2,0.05);
         g.add(link);
-        var dropMat = di%2 ? goldMat : new THREE.MeshPhysicalMaterial({
-          color:beadColorAt(di*3,12), roughness:0.2, clearcoat:1});
-        var drop=new THREE.Mesh(new THREE.SphereGeometry(0.082,18,14),dropMat);
+        var dropMat = di%2 ? goldMat : new THREE.MeshStandardMaterial({
+          color:beadColorAt(di*3,12), roughness:0.2});
+        var drop=new THREE.Mesh(new THREE.SphereGeometry(0.082,14,10),dropMat);
         drop.scale.set(0.85,1.3,0.85);
         drop.position.set(pp.x,pp.y-d[1]-0.09,0.05);
         g.add(drop);
@@ -2570,15 +2621,35 @@
       layoutSlots();
     }
   }
+  /* posições de repouso antes do primeiro render: sem isto as cinco
+     peças da pista nascem sobrepostas no centro num frame só */
+  function primeSlots(){
+    if(!slots) return;
+    var onCarousel = currentStep==="peca";
+    slots.forEach(function(s){
+      s.group.visible = onCarousel || s.k===0;
+      s.group.position.set(onCarousel ? s.pos : 0, SHAPES[s.pieceId].baseY, 0);
+      s.group.scale.setScalar(onCarousel ? s.baseScale : SHAPES[s.pieceId].groupScale);
+      s.group.rotation.set(SHAPES[s.pieceId].tilt, 0, 0);
+    });
+  }
   function refreshModels(){
-    if(!slots || carAnim || glLost) return; /* no deslize, reconstrói ao assentar */
+    if(carAnim) return; /* no deslize, reconstrói ao assentar */
+    if(!slots || glLost || !glReady){ reviveGL(false); return; }
     try{ buildModels(); }
     catch(e){ recoverGL(); }
   }
 
   function tick(now){
     requestAnimationFrame(tick);
-    if(!renderer || !slots || glLost) return;
+    if(glLost){
+      /* perdido há tempo demais sem restaurar nem recriar: força */
+      if(Date.now()-glLostSince>3000){
+        glAttempt=0; teardownGL(); scheduleGl(100);
+      }
+      return;
+    }
+    if(!renderer || !slots) return;
     if(lastNow===null) lastNow = now;
     var dt = Math.min(0.05,(now-lastNow)/1000);
     lastNow = now;
